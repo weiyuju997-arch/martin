@@ -4,7 +4,14 @@ import json, re, os
 
 BASE = "C:/Users/martin.wei/Desktop/CreatiLab/大数据能力梳理"
 SRC = os.path.join(BASE, "数据地图源数据.json")
-OUT = os.path.join(BASE, "数据能力地图.html")
+OUT = os.path.join(BASE, "index.html")
+
+# 对外分享模式：隐藏「请求参数」「接口与归属」两个 Tab，并从内嵌数据中剥离对应敏感字段。
+# 源数据 JSON 保持完整；设为 False 重新生成即可恢复完整版。
+HIDE_SENSITIVE = True
+SENSITIVE_KEYS = ("输入", "调用建议", "路由地址", "对应数仓接口", "现有数仓能力是否满足",
+                  "依据文档/接口/表", "是否有采集能力", "是否有可替代的采集能力",
+                  "接口文档", "是否有对应接口文档")
 
 with open(SRC, "r", encoding="utf-8") as f:
     data = json.load(f)
@@ -17,6 +24,28 @@ TYPE_MAP = {
 }
 FIELD_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_.\[\]]*)\s*[:：]\s*(.+)$")
 HEAD_RE = re.compile(r"^#{1,4}\s*(.+)$")
+
+# 源数据未给含义时，按字段名补全中文释义（字段本身来自原文，非推断新字段）
+FIELD_LABELS = {
+    # 通用返回结构
+    "code": "状态码", "message": "返回消息 / 错误提示", "data": "数据主体",
+    "requestid": "请求 ID", "request_id": "请求 ID", "success": "是否成功",
+    "msg": "返回消息", "result": "结果数据", "results": "结果列表",
+    "id": "ID", "name": "名称", "description": "描述", "position": "排名 / 位置",
+    "total": "总数", "total_count": "总数", "keyword": "关键词", "keywordch": "关键词（中文）",
+    "page": "页码", "page_size": "每页条数",
+    # 商品 / 店铺
+    "brand": "品牌", "price": "价格", "price_value": "价格数值", "rating": "评分",
+    "reviews": "评论数", "sales": "销量", "shopid": "店铺 ID", "shopname": "店铺名称",
+    "cpc": "单次点击成本", "currentpage": "当前页", "totalpage": "总页数",
+    # 内容 / 视频 / 素材
+    "title": "标题", "url": "链接", "display_url": "展示链接", "author": "作者 / 发布者",
+    "caption": "文案", "subtitle": "副标题", "category": "类目", "catepath": "类目路径",
+    "video_url": "视频链接", "thumbnail_url": "封面图链接", "imageurl": "图片链接",
+    "video_duration": "视频时长", "play_count": "播放量", "like_count": "点赞数",
+    "likes_count": "点赞数", "comments_count": "评论数", "dates": "日期列表",
+    "search_information": "搜索信息",
+}
 
 def _add_field(fields, seen, level, name, desc, inferred=False):
     name = name.strip().rstrip("、,，")
@@ -40,6 +69,17 @@ def _add_field(fields, seen, level, name, desc, inferred=False):
             note = inner
     label = re.sub(r"[（(][^）)]*[）)]", "", desc).strip()
     label = re.split(r"[，,]", label)[0].strip()[:30]
+    if name.lower() == "code" and re.match(r"^\d+\s*为成功", label):
+        note = (label + ("；" + note if note else "")).strip("；")
+        label = "状态码"
+    if not label:
+        label = FIELD_LABELS.get(name.lower().rstrip("[]"), "")
+        if label:
+            note = (note + "；含义按字段名补全").strip("；")
+        elif "..." in name:
+            label, note = "字段名截断", "源数据字段名截断，含义以实际响应为准"
+        else:
+            label, note = "含义未给出", "源数据未提供含义，以实际响应为准"
     fields.append({"level": level, "name": name, "type": typ, "label": label,
                    "note": note[:40], "inferred": inferred})
 
@@ -153,6 +193,9 @@ for item in data:
     item["_domains"] = parts or ["其他"]
     item["_scope"] = "私域" if item.get("类型分类") in ("数仓数据", "算法") else "公域"
     item["_media"] = item.get("MCP名称") or "其他"
+    if HIDE_SENSITIVE:
+        for k in SENSITIVE_KEYS:
+            item.pop(k, None)
 
 DOMAIN_ORDER = ["商品", "广告", "素材", "达人", "短剧"]
 all_domains = []
@@ -286,10 +329,11 @@ button{font-family:inherit;cursor:pointer}
 .mcard:hover .go{opacity:1}
 
 /* 列表视图 */
-.table-wrap{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:var(--shadow)}
+.table-wrap{background:#fff;border:1px solid var(--line);border-radius:10px;overflow-x:auto;box-shadow:var(--shadow)}
 table{width:100%;border-collapse:collapse}
 th{background:#f7f9fd;color:var(--muted);font-size:12px;text-align:left;padding:12px 14px;font-weight:600;white-space:nowrap}
 td{padding:12px 14px;border-top:1px solid var(--line);font-size:13px;vertical-align:top}
+#viewList td:nth-child(3),#viewList td:nth-child(4),#viewList td:nth-child(5){white-space:nowrap}
 tr.row:hover{background:#f8fbff;cursor:pointer}
 td .ttl{font-weight:600;color:var(--ink);margin-bottom:4px}
 td .sc{color:var(--muted);font-size:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -421,7 +465,7 @@ td .sc{color:var(--muted);font-size:12px;display:-webkit-box;-webkit-line-clamp:
     <span>数据域：按「商品 / 广告 / 素材 / 达人 / 短剧」归类，复合域（如 广告/素材）会同时出现在多个域</span>
     <span>公域 = 外部平台/站点采集（外部工具、内部工具）</span>
     <span>私域 = 内部数仓 / 知识库（数仓数据、算法）</span>
-    <span>点击任意模块查看「数据字段 / 请求参数 / 接口与归属」</span>
+    <span>点击任意模块查看能力的数据字段</span>
   </span></span>
 </div>
 
@@ -639,35 +683,21 @@ function renderDrawer(){
       <td class="typ">${esc(f.type)}</td>
       <td>${esc(f.label)}</td><td class="lvl">${esc(f.level)}</td>
       <td class="note-txt">${esc(f.note)}</td></tr>`).join('')+`</tbody></table></div>
-      <div class="hint">共 ${fields.length} 个字段${inferred?' · 推断字段仅供选字段时参考，实际返回以 MCP 响应为准':' · 完整结构以 MCP 实际响应为准'}</div>`
+      <div class="hint">共 ${fields.length} 个字段${inferred?' · 推断字段仅供选字段时参考，实际返回以 MCP 响应为准':' · 完整结构以 MCP 实际响应为准；部分字段含义按字段名补全'}</div>`
     :`<div class="no-fields"><b style="color:var(--mix)">原始能力清单未提供输出字段，且工具描述不足以推断</b>。原文：<br>${esc((it['输出']||it['工具定位']||'—').slice(0,400))}</div>`;
   const hasDw=it['对应数仓接口']&&it['对应数仓接口']!=='—';
   const tab=state.detailTab||'data';
-  $('#dwTabs').innerHTML=[['data','数据字段'],['input','请求参数'],['route','接口与归属']]
-    .map(([k,label])=>`<button class="${k===tab?'on':''}" data-tab="${k}">${label}</button>`).join('');
+  const TABS = __TABS__;
+  const curTab = TABS.some(t=>t[0]===tab)?tab:TABS[0][0];
+  $('#dwTabs').innerHTML=TABS
+    .map(([k,label])=>`<button class="${k===curTab?'on':''}" data-tab="${k}">${label}</button>`).join('');
+  const extraBlocks = __EXTRA_BLOCKS__;
   $('#dwBody').innerHTML=`
-    <div class="block data" id="secData" style="display:${tab==='data'?'':'none'}"><h3><i></i>这个能力能获取什么数据</h3>
+    <div class="block data" id="secData" style="display:${curTab==='data'?'':'none'}"><h3><i></i>这个能力能获取什么数据</h3>
       <p style="font-weight:600;color:var(--navy);margin-bottom:6px">${esc(it['场景描述']||'')}</p>
       <p style="margin-bottom:10px">${esc(it['工具定位']||'')}</p>
       ${fieldTable}
-    </div>
-    <div class="block input" id="secInput" style="display:${tab==='input'?'':'none'}"><h3><i></i>需要输入什么才能获取</h3>
-      ${argHtml}
-      <div class="hint">调用建议：${esc(it['调用建议']||'—')}</div>
-    </div>
-    <div class="block route" id="secRoute" style="display:${tab==='route'?'':'none'}"><h3><i></i>接口与归属</h3>
-      <div class="kv">
-        <div class="k">MCP 路由地址</div><div class="v"><code>${esc(it['路由地址']||'—')}</code></div>
-        <div class="k">数据域</div><div class="v">${it._domains.map(esc).join(' / ')}</div>
-        <div class="k">类型分类</div><div class="v">${esc(it['类型分类']||'—')}</div>
-        <div class="k">公域 / 私域</div><div class="v">${it._scope}${it._scope==='私域'?'（内部数仓 / 知识库）':'（外部平台采集）'}</div>
-        <div class="k">对应数仓接口</div><div class="v">${hasDw?esc(it['对应数仓接口']):'—'}</div>
-        <div class="k">数仓能力是否满足</div><div class="v">${esc(it['现有数仓能力是否满足']||'—')}</div>
-        <div class="k">采集能力</div><div class="v">${esc(it['是否有采集能力']||'—')}${it['是否有可替代的采集能力']?' / 可替代：'+esc(it['是否有可替代的采集能力']):''}</div>
-        <div class="k">依据文档/接口/表</div><div class="v">${linkify(it['依据文档/接口/表']||'—')}</div>
-      </div>
-      ${it['接口文档']&&it['接口文档']!=='—'?`<div style="margin-top:14px"><a class="linkbtn" href="${(it['接口文档'].match(/https?:\/\/\S+/)||['#'])[0]}" target="_blank" rel="noopener">查看接口文档</a></div>`:''}
-    </div>`;
+    </div>`+extraBlocks;
   // 绑定内容 Tab 切换
   document.querySelectorAll('#dwTabs button').forEach(b=>b.onclick=()=>{
     state.detailTab=b.dataset.tab;
@@ -724,7 +754,33 @@ render();
 </body>
 </html>'''
 
+if HIDE_SENSITIVE:
+    tabs_js = "[['data','数据字段']]"
+    extra_blocks_js = "''"
+else:
+    tabs_js = "[['data','数据字段'],['input','请求参数'],['route','接口与归属']]"
+    extra_blocks_js = r'''`
+    <div class="block input" id="secInput" style="display:${curTab==='input'?'':'none'}"><h3><i></i>需要输入什么才能获取</h3>
+      ${argHtml}
+      <div class="hint">调用建议：${esc(it['调用建议']||'—')}</div>
+    </div>
+    <div class="block route" id="secRoute" style="display:${curTab==='route'?'':'none'}"><h3><i></i>接口与归属</h3>
+      <div class="kv">
+        <div class="k">MCP 路由地址</div><div class="v"><code>${esc(it['路由地址']||'—')}</code></div>
+        <div class="k">数据域</div><div class="v">${it._domains.map(esc).join(' / ')}</div>
+        <div class="k">类型分类</div><div class="v">${esc(it['类型分类']||'—')}</div>
+        <div class="k">公域 / 私域</div><div class="v">${it._scope}${it._scope==='私域'?'（内部数仓 / 知识库）':'（外部平台采集）'}</div>
+        <div class="k">对应数仓接口</div><div class="v">${hasDw?esc(it['对应数仓接口']):'—'}</div>
+        <div class="k">数仓能力是否满足</div><div class="v">${esc(it['现有数仓能力是否满足']||'—')}</div>
+        <div class="k">采集能力</div><div class="v">${esc(it['是否有采集能力']||'—')}${it['是否有可替代的采集能力']?' / 可替代：'+esc(it['是否有可替代的采集能力']):''}</div>
+        <div class="k">依据文档/接口/表</div><div class="v">${linkify(it['依据文档/接口/表']||'—')}</div>
+      </div>
+      ${it['接口文档']&&it['接口文档']!=='—'?`<div style="margin-top:14px"><a class="linkbtn" href="${(it['接口文档'].match(/https?:\/\/\S+/)||['#'])[0]}" target="_blank" rel="noopener">查看接口文档</a></div>`:''}
+    </div>`'''
+
 HTML = (HTML.replace('__DATA__', payload)
+        .replace('__TABS__', tabs_js)
+        .replace('__EXTRA_BLOCKS__', extra_blocks_js)
         .replace('__DOMAIN_ORDER__', json.dumps(DOMAIN_ORDER, ensure_ascii=False))
         .replace('__MEDIA_OPTIONS__', ''.join(f'<option>{m}</option>' for m in media_list))
         .replace('__N_TOTAL__', str(len(data)))
